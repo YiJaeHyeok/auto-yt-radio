@@ -1,2 +1,16 @@
-# auto-yt-radio
-Android Auto voice-controlled YouTube radio player for Honda CR-V 2020 &amp; Galaxy S24 Ultra (Zero-Key Free + Optional Gemini AI)
+# Auto YT Radio (Android Auto)
+
+**2020 Honda CR-V + Galaxy S24 Ultra (YouTube Premium)** 환경에서 Waze 내비게이션 화면을 유지한 채, 음성 한 마디로 원하는 유튜브 라디오 영상(예: *"유투브에서 안될과학에서 심해소설 관련 영상 틀어줘"*)을 정확하게 찾아 차량 스피커로 재생해 주는 개인용 Android Auto 앱입니다.
+
+## 주요 기능
+- **100% 무료 즉시 동작 (Zero-Key 기본 모드):** 별도 API 키 없이 APK 설치 직후 바로 작동합니다.
+- **무료 Gemini AI / YouTube Data API v3 업그레이드(선택):** 폰 앱 설정에서 Google AI Studio 무료 Gemini 키를 입력하면 모호한 자연어까지 더 정밀하게 분석·선택합니다.
+- **숏츠 자동 제외 & 라디오용 긴 영상 우선:** 90초 미만 쇼츠를 자동으로 거르고 10분 이상 라디오/토크 영상을 우선 재생합니다.
+- **차량 안전 & 무영향:** 차량 ECU/순정 오디오에는 전혀 손대지 않으며, 폰의 공식 YouTube 앱으로만 재생하여 Waze 화면과 차량 스피커 오디오가 매끄럽게 동작합니다.
+- **CR-V 원터치 즐겨찾기 & 최근 재생:** 자주 듣는 채널(`안될과학`, `슈카월드`, `침착맨`, `지식한입` 등)을 Android Auto 화면에서 터치 한 번에 최신 영상으로 바로 재생합니다.
+
+## S24 Ultra + CR-V 1분 설치 가이드
+1. [Releases](../../releases/latest)에서 `auto-yt-radio-v1.0.0.apk` 다운로드 및 설치
+2. 앱 실행 후 상단의 **1. 마이크 권한 허용**, **2. 다른 앱 위에 표시 허용** 켜기
+3. S24 Ultra **설정 → 연결된 기기 → Android Auto → 맨 아래 '버전' 10번 연속 터치 → 우측 상단(⋮) 개발자 설정 → '알 수 없는 소스' 체크**
+4. CR-V USB(또는 무선 동글) 연결 후 Android Auto 앱 목록에서 **Auto YT Radio** 실행!

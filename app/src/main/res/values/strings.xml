@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Auto YT Radio</string>
+    <string name="car_home_title">Auto YT Radio</string>
+    <string name="voice_channel_name">음성 검색 상태</string>
+    <string name="voice_channel_desc">Android Auto에서 음성으로 유튜브를 검색할 때 마이크를 활성화합니다.</string>
+</resources>
