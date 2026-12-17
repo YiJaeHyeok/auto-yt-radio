@@ -1,0 +1,70 @@
+name: Android CI Test & Release APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Run Unit Tests & Android Lint
+        run: gradle --console=plain testDebugUnitTest lintDebug
+
+      - name: Generate Release Signing Keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore local-release.keystore \
+            -storepass autoytradio2026 \
+            -alias autoytradio \
+            -keypass autoytradio2026 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=AutoYtRadio, OU=Personal, O=AutoYtRadio, L=KL, C=MY"
+
+      - name: Build Signed Release APK
+        run: |
+          gradle --console=plain assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk auto-yt-radio-v1.0.0.apk
+          ls -lh auto-yt-radio-v1.0.0.apk
+
+      - name: Publish GitHub Release v1.0.0 with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Auto YT Radio v1.0.0 (CR-V Android Auto + S24 Ultra)
+          body: |
+            ## Auto YT Radio v1.0.0
+
+            **2020 Honda CR-V 2.0 + Galaxy S24 Ultra (YouTube Premium)**용 음성 유튜브 라디오 Android Auto 앱입니다.
+
+            ### 주요 특징
+            - **100% 무료 즉시 동작:** API 키 없이 설치 즉시 음성/채널 검색 및 재생 가능
+            - **무료 Gemini AI / YouTube Data API v3 옵션:** 설정에서 무료 키 입력 시 자연어 정밀 매칭 업그레이드
+            - **쇼츠 자동 제외:** 운전 중 라디오 청취용 긴 영상 우선 선택
+            - **Waze 화면 유지:** 공식 YouTube 앱으로 재생해 차량 스피커로 소리만 출력
+
+            ### Galaxy S24 Ultra 1분 설치 방법
+            1. 아래 **`auto-yt-radio-v1.0.0.apk`** 다운로드 후 설치
+            2. 앱 실행 → **1. 마이크 권한**, **2. 다른 앱 위에 표시** 허용
+            3. 폰 **설정 → 연결된 기기 → Android Auto → 맨 아래 '버전' 10번 터치 → 우측 상단(⋮) 개발자 설정 → '알 수 없는 소스' 체크**
+            4. CR-V 연결 후 Android Auto에서 **Auto YT Radio** 실행!
+          files: |
+            auto-yt-radio-v1.0.0.apk
