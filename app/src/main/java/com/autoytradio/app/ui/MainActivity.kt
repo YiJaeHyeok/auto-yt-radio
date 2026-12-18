@@ -1,12 +1,14 @@
 package com.autoytradio.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -151,6 +153,36 @@ fun AutoYtRadioScreen(controller: RadioController) {
         hasMicPermission = results[Manifest.permission.RECORD_AUDIO] == true || controller.hasAudioPermission()
     }
 
+    // Crash-safe native Google voice input dialog for Galaxy S24 Ultra phone screen
+    val phoneVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                testQuery = spoken
+                controller.searchAndPlay(spoken, autoLaunch = true)
+            }
+        }
+    }
+
+    fun launchPhoneVoiceInput() {
+        val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "예: 안될과학 심해소설 영상 틀어줘")
+        }
+        runCatching {
+            phoneVoiceLauncher.launch(voiceIntent)
+        }.onFailure {
+            controller.startVoiceSearch()
+        }
+    }
+
     fun requestRequiredPermissions() {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
@@ -267,7 +299,7 @@ fun AutoYtRadioScreen(controller: RadioController) {
                         } else if (uiState is RadioUiState.Listening) {
                             controller.stopVoiceSearch()
                         } else {
-                            controller.startVoiceSearch()
+                            launchPhoneVoiceInput()
                         }
                     },
                     onFallbackSearch = { q -> controller.fallbackOpenYouTubeSearch(q) }
