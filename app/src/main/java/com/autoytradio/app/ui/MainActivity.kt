@@ -2,11 +2,13 @@ package com.autoytradio.app.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.SearchManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
@@ -106,9 +108,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val controller = AutoYtRadioApp.controller(this)
+        handleVoiceSearchIntent(intent, controller)
         setContent {
             AutoYtRadioTheme {
                 AutoYtRadioScreen(controller = controller)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleVoiceSearchIntent(intent, AutoYtRadioApp.controller(this))
+    }
+
+    private fun handleVoiceSearchIntent(intent: Intent?, controller: RadioController) {
+        if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            val query = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
+            if (query.isNotBlank()) {
+                controller.searchAndPlay(query, autoLaunch = true)
+            } else {
+                controller.playFavoriteChannel(controller.favorites.value.firstOrNull() ?: "안될과학")
             }
         }
     }
@@ -153,7 +173,6 @@ fun AutoYtRadioScreen(controller: RadioController) {
         hasMicPermission = results[Manifest.permission.RECORD_AUDIO] == true || controller.hasAudioPermission()
     }
 
-    // Crash-safe native Google voice input dialog for Galaxy S24 Ultra phone screen
     val phoneVoiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -220,7 +239,7 @@ fun AutoYtRadioScreen(controller: RadioController) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Auto YT Radio",
+                            text = "내 라디오",
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             color = CockpitColors.TextPrimary,
@@ -459,7 +478,7 @@ private fun ReadinessCard(
                 )
             } else {
                 Text(
-                    text = "마이크 + 백그라운드 YouTube 실행 권한이 모두 켜져 있습니다. Waze 화면을 보며 바로 쓰실 수 있어요.",
+                    text = "핸들 말하기 길게(1초) → \"내 라디오에서 안될과학 심해소설 틀어줘\"로 바로 재생하세요!",
                     fontSize = 12.sp,
                     color = CockpitColors.TextSecondary,
                     lineHeight = 18.sp
@@ -1080,7 +1099,8 @@ private fun CarSetupGuideDialog(onDismiss: () -> Unit) {
                 Text("1. S24 Ultra 설정 → 연결된 기기 → Android Auto", fontSize = 13.sp, color = CockpitColors.TextPrimary)
                 Text("2. 맨 아래 '버전' 항목을 10번 연속 터치 → 개발자 설정 활성화", fontSize = 13.sp, color = CockpitColors.TextPrimary)
                 Text("3. 우측 상단 점 3개(⋮) → 개발자 설정 → '알 수 없는 소스' 체크 ✅", fontSize = 13.sp, color = CockpitColors.TextPrimary)
-                Text("4. CR-V USB 연결 후 앱 목록에서 'Auto YT Radio' 실행!", fontSize = 13.sp, color = CockpitColors.Amber)
+                Text("4. CR-V 핸들 말하기 버튼 길게(1초) → \"내 라디오에서 안될과학 심해소설 틀어줘\" 🎙️", fontSize = 13.sp, color = CockpitColors.Amber)
+                Text("5. 또는 CR-V 화면에서 '내 라디오' 앱 터치 / 핸들 다음곡(▶▶) 2번 따닥!", fontSize = 13.sp, color = CockpitColors.TextPrimary)
             }
         },
         confirmButton = {
