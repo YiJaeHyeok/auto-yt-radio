@@ -24,6 +24,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+/**
+ * Distraction-optimized Android Auto home screen for Honda CR-V 2020.
+ * Strictly stays within <= 6 rows so it never violates driving list limits.
+ * v1.2.0: Adds 1-tap Quick Presets and ActionStrip "다음 후보" skip button.
+ */
 class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
 
     private val controller = AutoYtRadioApp.controller(carContext)
@@ -37,10 +42,13 @@ class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
                 observerJob = scope.launch {
                     combine(
                         controller.uiState,
+                        controller.quickPresets,
                         controller.favorites,
-                        controller.history
-                    ) { state, favs, hist -> Triple(state, favs, hist) }
-                        .collect { invalidate() }
+                        controller.history,
+                        controller.lastCandidates
+                    ) { state, presets, favs, hist, candidates ->
+                        listOf(state, presets, favs, hist, candidates)
+                    }.collect { invalidate() }
                 }
             }
 
@@ -53,23 +61,47 @@ class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
         val state = controller.uiState.value
+        val presets = controller.quickPresets.value
         val favorites = controller.favorites.value
         val history = controller.history.value
+        val candidates = controller.lastCandidates.value
+        val candidateIndex = controller.currentCandidateIndex.value
 
         val listBuilder = ItemList.Builder()
         var rowCount = 0
 
-        listBuilder.addItem(buildPrimaryVoiceRow(state))
+        // Row 1: Primary One-Tap Voice Search Button + Live Status
+        listBuilder.addItem(buildPrimaryVoiceRow(state, candidateIndex, candidates.size))
         rowCount++
 
-        val maxFavRows = if (history.isNotEmpty()) 3 else 5
+        // Row 2..3: Top Quick Presets (1-tap topic radio)
+        val maxPresetRows = if (favorites.isNotEmpty()) 2 else 3
+        presets.take(maxPresetRows).forEach { preset ->
+            if (rowCount < MAX_CAR_ROWS) {
+                listBuilder.addItem(
+                    Row.Builder()
+                        .setTitle("⚡ ${preset.label}")
+                        .addText("원터치 바로 재생 · 쇼츠 제외")
+                        .setImage(carIcon(R.drawable.ic_car_play, CarColor.YELLOW))
+                        .setOnClickListener {
+                            CarToast.makeText(carContext, "${preset.label} 검색 중...", CarToast.LENGTH_SHORT).show()
+                            controller.playPreset(preset)
+                        }
+                        .build()
+                )
+                rowCount++
+            }
+        }
+
+        // Row 4..5: Top Favorite Channels (Quick 1-Tap Latest Radio)
+        val maxFavRows = if (history.isNotEmpty()) 2 else (MAX_CAR_ROWS - rowCount)
         favorites.take(maxFavRows).forEach { channel ->
             if (rowCount < MAX_CAR_ROWS) {
                 listBuilder.addItem(
                     Row.Builder()
                         .setTitle("⭐ $channel 최신 영상")
                         .addText("터치하면 숏츠 제외 최신 영상 바로 재생")
-                        .setImage(carIcon(R.drawable.ic_car_play, CarColor.YELLOW))
+                        .setImage(carIcon(R.drawable.ic_car_play, CarColor.DEFAULT))
                         .setOnClickListener {
                             CarToast.makeText(carContext, "$channel 최신 영상 검색 중...", CarToast.LENGTH_SHORT).show()
                             controller.playFavoriteChannel(channel)
@@ -80,11 +112,12 @@ class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
             }
         }
 
+        // Remaining rows (up to 6 total): Recent History for Instant Replay
         history.take(MAX_CAR_ROWS - rowCount).forEach { item ->
             if (rowCount < MAX_CAR_ROWS) {
                 listBuilder.addItem(
                     Row.Builder()
-                        .setTitle("🕘 ${item.title.take(42)}")
+                        .setTitle("🕘 ${item.title.take(40)}")
                         .addText(item.channelName.ifBlank { "최근 재생 다시 듣기" })
                         .setImage(carIcon(R.drawable.ic_car_history, CarColor.DEFAULT))
                         .setOnClickListener {
@@ -114,6 +147,19 @@ class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
                     .setOnClickListener { triggerVoiceFromCar() }
                     .build()
             )
+            if (candidates.size > 1) {
+                actionStripBuilder.addAction(
+                    Action.Builder()
+                        .setTitle("다음 후보")
+                        .setIcon(carIcon(R.drawable.ic_car_next, CarColor.GREEN))
+                        .setOnClickListener {
+                            if (controller.playNextCandidate()) {
+                                CarToast.makeText(carContext, "다음 후보 영상으로 전환합니다", CarToast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .build()
+                )
+            }
         }
 
         return ListTemplate.Builder()
@@ -124,7 +170,11 @@ class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
             .build()
     }
 
-    private fun buildPrimaryVoiceRow(state: RadioUiState): Row {
+    private fun buildPrimaryVoiceRow(
+        state: RadioUiState,
+        candidateIndex: Int,
+        candidateCount: Int
+    ): Row {
         return when (state) {
             is RadioUiState.Listening -> {
                 val subtitle = state.partialText.ifBlank {
@@ -146,9 +196,10 @@ class AutoRadioHomeScreen(carContext: CarContext) : Screen(carContext) {
             }
             is RadioUiState.Playing -> {
                 val dur = state.video.durationLabel?.let { " · $it" }.orEmpty()
+                val idx = if (candidateCount > 1) " (${candidateIndex + 1}/$candidateCount)" else ""
                 Row.Builder()
-                    .setTitle("🎤 말로 유튜브 찾기 (새로 검색)")
-                    .addText("재생됨: ${state.video.title.take(36)}$dur")
+                    .setTitle("🎤 말로 유튜브 찾기$idx")
+                    .addText("재생 중: ${state.video.title.take(34)}$dur")
                     .setImage(carIcon(R.drawable.ic_car_mic, CarColor.GREEN))
                     .setOnClickListener { triggerVoiceFromCar() }
                     .build()

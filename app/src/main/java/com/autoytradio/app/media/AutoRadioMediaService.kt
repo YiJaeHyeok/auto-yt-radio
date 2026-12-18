@@ -19,6 +19,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/**
+ * Android Auto MediaBrowserService enabling hands-free steering wheel voice commands:
+ * 1. Long-press CR-V steering wheel Talk button -> "내 라디오에서 안될과학 심해소설 틀어줘"
+ *    -> Google Assistant delivers query directly to onPlayFromSearch().
+ * 2. Single-tap steering wheel Next (>>) -> plays next matched video candidate (#2, #3...).
+ * 3. Double-tap steering wheel Next (>>) within 900ms -> starts voice search directly.
+ */
 class AutoRadioMediaService : MediaBrowserServiceCompat() {
 
     private lateinit var mediaSession: MediaSessionCompat
@@ -85,6 +92,7 @@ class AutoRadioMediaService : MediaBrowserServiceCompat() {
 
         val items = mutableListOf<MediaBrowserCompat.MediaItem>()
 
+        // 1. Voice trigger item
         items.add(
             buildPlayableItem(
                 id = ID_VOICE_START,
@@ -93,6 +101,18 @@ class AutoRadioMediaService : MediaBrowserServiceCompat() {
             )
         )
 
+        // 2. Quick Topic Presets
+        controller.quickPresets.value.forEach { preset ->
+            items.add(
+                buildPlayableItem(
+                    id = "$PREFIX_PRESET${preset.id}",
+                    title = "⚡ ${preset.label}",
+                    subtitle = "원터치 바로 재생 · 쇼츠 제외"
+                )
+            )
+        }
+
+        // 3. Favorite channels
         controller.favorites.value.forEach { channel ->
             items.add(
                 buildPlayableItem(
@@ -103,6 +123,7 @@ class AutoRadioMediaService : MediaBrowserServiceCompat() {
             )
         }
 
+        // 4. Recent history
         controller.history.value.take(5).forEach { hist ->
             items.add(
                 buildPlayableItem(
@@ -136,6 +157,13 @@ class AutoRadioMediaService : MediaBrowserServiceCompat() {
                 id == ID_VOICE_START -> {
                     controller.startVoiceSearch()
                 }
+                id.startsWith(PREFIX_PRESET) -> {
+                    val presetId = id.removePrefix(PREFIX_PRESET)
+                    val preset = controller.quickPresets.value.firstOrNull { it.id == presetId }
+                    if (preset != null) {
+                        controller.playPreset(preset)
+                    }
+                }
                 id.startsWith(PREFIX_FAV) -> {
                     val channel = id.removePrefix(PREFIX_FAV)
                     controller.playFavoriteChannel(channel)
@@ -166,6 +194,7 @@ class AutoRadioMediaService : MediaBrowserServiceCompat() {
                 }
                 SkipButtonDetector.Action.SINGLE_TAP -> {
                     if (!controller.playNextCandidate()) {
+                        // If no extra candidates, trigger voice search
                         controller.startVoiceSearch()
                     }
                 }
@@ -253,6 +282,7 @@ class AutoRadioMediaService : MediaBrowserServiceCompat() {
     companion object {
         private const val ROOT_ID = "auto_yt_radio_root"
         private const val ID_VOICE_START = "voice:start"
+        private const val PREFIX_PRESET = "preset:"
         private const val PREFIX_FAV = "fav:"
         private const val PREFIX_VID = "vid:"
 

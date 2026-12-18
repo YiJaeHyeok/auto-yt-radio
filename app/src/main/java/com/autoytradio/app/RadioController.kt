@@ -5,6 +5,7 @@ import com.autoytradio.app.data.GeminiIntentRefiner
 import com.autoytradio.app.data.SettingsStore
 import com.autoytradio.app.data.YouTubeSearchRepository
 import com.autoytradio.app.domain.PlayHistoryItem
+import com.autoytradio.app.domain.QuickPreset
 import com.autoytradio.app.domain.RadioUiState
 import com.autoytradio.app.domain.SearchMode
 import com.autoytradio.app.domain.VideoCandidate
@@ -19,6 +20,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/**
+ * Single source of truth shared between the Phone Compose UI and Android Auto CarAppService.
+ */
 class RadioController(
     private val appContext: Context,
     val settings: SettingsStore = SettingsStore(appContext),
@@ -35,12 +39,20 @@ class RadioController(
     private val _favorites = MutableStateFlow(settings.getFavoriteChannels())
     val favorites: StateFlow<List<String>> = _favorites.asStateFlow()
 
+    private val _quickPresets = MutableStateFlow(settings.getQuickPresets())
+    val quickPresets: StateFlow<List<QuickPreset>> = _quickPresets.asStateFlow()
+
+    private val _drivingModeEnabled = MutableStateFlow(settings.drivingModeEnabled)
+    val drivingModeEnabled: StateFlow<Boolean> = _drivingModeEnabled.asStateFlow()
+
     private val _history = MutableStateFlow(settings.getRecentHistory())
     val history: StateFlow<List<PlayHistoryItem>> = _history.asStateFlow()
 
     private val _lastCandidates = MutableStateFlow<List<VideoCandidate>>(emptyList())
     val lastCandidates: StateFlow<List<VideoCandidate>> = _lastCandidates.asStateFlow()
-    private var currentCandidateIndex: Int = 0
+
+    private val _currentCandidateIndex = MutableStateFlow(0)
+    val currentCandidateIndex: StateFlow<Int> = _currentCandidateIndex.asStateFlow()
 
     private val _searchMode = MutableStateFlow(settings.currentSearchMode())
     val searchMode: StateFlow<SearchMode> = _searchMode.asStateFlow()
@@ -91,7 +103,8 @@ class RadioController(
 
             result.onSuccess { outcome ->
                 _lastCandidates.value = outcome.candidates
-                currentCandidateIndex = outcome.candidates.indexOfFirst { it.videoId == outcome.selected.videoId }
+                _currentCandidateIndex.value = outcome.candidates
+                    .indexOfFirst { it.videoId == outcome.selected.videoId }
                     .coerceAtLeast(0)
                 _searchMode.value = outcome.modeUsed
                 if (autoLaunch) {
@@ -112,12 +125,28 @@ class RadioController(
         searchAndPlay("$channelName 최신 영상 틀어줘", autoLaunch = true)
     }
 
+    fun playPreset(preset: QuickPreset) {
+        searchAndPlay(preset.query, autoLaunch = true)
+    }
+
     fun playNextCandidate(): Boolean {
         val list = _lastCandidates.value
         if (list.size <= 1) return false
-        currentCandidateIndex = (currentCandidateIndex + 1) % list.size
-        val next = list[currentCandidateIndex]
+        val nextIndex = (_currentCandidateIndex.value + 1) % list.size
+        _currentCandidateIndex.value = nextIndex
+        val next = list[nextIndex]
         playVideoCandidate(next, next.title, _searchMode.value)
+        return true
+    }
+
+    fun replayCurrent(): Boolean {
+        val state = _uiState.value
+        if (state is RadioUiState.Playing) {
+            playVideoCandidate(state.video, state.spokenText, state.mode)
+            return true
+        }
+        val latest = _history.value.firstOrNull() ?: return false
+        playHistoryItem(latest)
         return true
     }
 
@@ -165,6 +194,19 @@ class RadioController(
 
     fun removeFavoriteChannel(channel: String) {
         _favorites.value = settings.removeFavoriteChannel(channel)
+    }
+
+    fun addQuickPreset(rawQuery: String, customLabel: String? = null) {
+        _quickPresets.value = settings.addQuickPreset(rawQuery, customLabel)
+    }
+
+    fun removeQuickPreset(id: String) {
+        _quickPresets.value = settings.removeQuickPreset(id)
+    }
+
+    fun setDrivingMode(enabled: Boolean) {
+        settings.drivingModeEnabled = enabled
+        _drivingModeEnabled.value = enabled
     }
 
     fun updateApiKeys(geminiKey: String, youtubeKey: String, preferLongForm: Boolean) {

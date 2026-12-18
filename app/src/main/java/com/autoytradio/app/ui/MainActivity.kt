@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -33,12 +34,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,8 +52,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.ui.res.painterResource
-import com.autoytradio.app.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,21 +81,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.autoytradio.app.AutoYtRadioApp
+import com.autoytradio.app.R
 import com.autoytradio.app.RadioController
 import com.autoytradio.app.domain.PlayHistoryItem
+import com.autoytradio.app.domain.QuickPreset
 import com.autoytradio.app.domain.RadioUiState
 import com.autoytradio.app.domain.SearchMode
 import com.autoytradio.app.domain.VideoCandidate
@@ -138,21 +142,39 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AutoYtRadioScreen(controller: RadioController) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val uiState by controller.uiState.collectAsState()
     val favorites by controller.favorites.collectAsState()
+    val quickPresets by controller.quickPresets.collectAsState()
+    val drivingMode by controller.drivingModeEnabled.collectAsState()
     val history by controller.history.collectAsState()
     val candidates by controller.lastCandidates.collectAsState()
+    val currentCandidateIndex by controller.currentCandidateIndex.collectAsState()
     val searchMode by controller.searchMode.collectAsState()
 
     var hasMicPermission by remember { mutableStateOf(controller.hasAudioPermission()) }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var testQuery by remember { mutableStateOf("") }
+    var newPresetInput by remember { mutableStateOf("") }
     var newChannelInput by remember { mutableStateOf("") }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showCarGuideDialog by remember { mutableStateOf(false) }
 
+    // Keep screen awake while Driving Mode is active
+    DisposableEffect(drivingMode, activity) {
+        if (drivingMode) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Refresh permission states whenever returning from Android System Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -173,6 +195,7 @@ fun AutoYtRadioScreen(controller: RadioController) {
         hasMicPermission = results[Manifest.permission.RECORD_AUDIO] == true || controller.hasAudioPermission()
     }
 
+    // Crash-safe native Google voice input dialog for Galaxy S24 Ultra phone screen
     val phoneVoiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -220,168 +243,91 @@ fun AutoYtRadioScreen(controller: RadioController) {
         context.startActivity(intent)
     }
 
+    fun onVoiceTap() {
+        if (!hasMicPermission) {
+            requestRequiredPermissions()
+        } else if (uiState is RadioUiState.Listening) {
+            controller.stopVoiceSearch()
+        } else {
+            launchPhoneVoiceInput()
+        }
+    }
+
     Scaffold(
         containerColor = CockpitColors.Canvas
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "내 라디오",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CockpitColors.TextPrimary,
-                            letterSpacing = (-0.5).sp,
-                            maxLines = 1
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        ModeBadge(mode = searchMode)
+        if (drivingMode) {
+            DrivingCockpitScreen(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(innerPadding),
+                uiState = uiState,
+                presets = quickPresets,
+                candidatesCount = candidates.size,
+                currentCandidateIndex = currentCandidateIndex,
+                hasHistory = history.isNotEmpty(),
+                onVoiceTap = ::onVoiceTap,
+                onPresetTap = { controller.playPreset(it) },
+                onNextCandidate = { controller.playNextCandidate() },
+                onReplay = { controller.replayCurrent() },
+                onExitDrivingMode = { controller.setDrivingMode(false) }
+            )
+        } else {
+            StandardCockpitScreen(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(innerPadding),
+                uiState = uiState,
+                searchMode = searchMode,
+                hasMicPermission = hasMicPermission,
+                hasOverlayPermission = hasOverlayPermission,
+                testQuery = testQuery,
+                newPresetInput = newPresetInput,
+                newChannelInput = newChannelInput,
+                quickPresets = quickPresets,
+                favorites = favorites,
+                candidates = candidates,
+                currentCandidateIndex = currentCandidateIndex,
+                history = history,
+                onEnterDrivingMode = { controller.setDrivingMode(true) },
+                onOpenCarGuide = { showCarGuideDialog = true },
+                onOpenSettings = { showSettingsSheet = true },
+                onRequestMic = ::requestRequiredPermissions,
+                onRequestOverlay = ::openOverlaySettings,
+                onVoiceTap = ::onVoiceTap,
+                onNextCandidate = { controller.playNextCandidate() },
+                onReplay = { controller.replayCurrent() },
+                onFallbackSearch = { controller.fallbackOpenYouTubeSearch(it) },
+                onTestQueryChange = { testQuery = it },
+                onRunSearch = {
+                    if (testQuery.isNotBlank()) {
+                        controller.searchAndPlay(testQuery, autoLaunch = true)
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            onClick = { showCarGuideDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            color = CockpitColors.Surface,
-                            border = BorderStroke(1.dp, CockpitColors.Border)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_car_directions),
-                                    contentDescription = "CR-V 연결 가이드",
-                                    tint = CockpitColors.Amber,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "차량 연결",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = CockpitColors.TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = { showSettingsSheet = true },
-                            shape = RoundedCornerShape(12.dp),
-                            color = CockpitColors.Surface,
-                            border = BorderStroke(1.dp, CockpitColors.Border)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "설정",
-                                    tint = CockpitColors.TextPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                },
+                onNewPresetInputChange = { newPresetInput = it },
+                onAddPreset = {
+                    if (newPresetInput.isNotBlank()) {
+                        controller.addQuickPreset(newPresetInput)
+                        newPresetInput = ""
                     }
-                }
-            }
-
-            item {
-                ReadinessCard(
-                    hasMic = hasMicPermission,
-                    hasOverlay = hasOverlayPermission,
-                    onRequestMic = ::requestRequiredPermissions,
-                    onRequestOverlay = ::openOverlaySettings
-                )
-            }
-
-            item {
-                VoiceHeroCard(
-                    uiState = uiState,
-                    onToggleVoice = {
-                        if (!hasMicPermission) {
-                            requestRequiredPermissions()
-                        } else if (uiState is RadioUiState.Listening) {
-                            controller.stopVoiceSearch()
-                        } else {
-                            launchPhoneVoiceInput()
-                        }
-                    },
-                    onFallbackSearch = { q -> controller.fallbackOpenYouTubeSearch(q) }
-                )
-            }
-
-            item {
-                TextTesterCard(
-                    query = testQuery,
-                    onQueryChange = { testQuery = it },
-                    onRunSearch = {
-                        if (testQuery.isNotBlank()) {
-                            controller.searchAndPlay(testQuery, autoLaunch = true)
-                        }
-                    },
-                    onQuickSample = { sample ->
-                        testQuery = sample
-                        controller.searchAndPlay(sample, autoLaunch = true)
+                },
+                onPlayPreset = { controller.playPreset(it) },
+                onRemovePreset = { controller.removeQuickPreset(it.id) },
+                onPlayCandidate = { controller.playVideoCandidate(it) },
+                onNewChannelInputChange = { newChannelInput = it },
+                onAddChannel = {
+                    if (newChannelInput.isNotBlank()) {
+                        controller.addFavoriteChannel(newChannelInput)
+                        newChannelInput = ""
                     }
-                )
-            }
-
-            if (candidates.size > 1) {
-                item {
-                    SectionLabel("방금 검색된 다른 후보 (터치 시 바로 재생)")
-                }
-                items(candidates.drop(1).take(4), key = { it.videoId }) { candidate ->
-                    CandidateRow(
-                        candidate = candidate,
-                        onClick = { controller.playVideoCandidate(candidate) }
-                    )
-                }
-            }
-
-            item {
-                FavoritesCard(
-                    favorites = favorites,
-                    newChannelInput = newChannelInput,
-                    onInputChange = { newChannelInput = it },
-                    onAdd = {
-                        if (newChannelInput.isNotBlank()) {
-                            controller.addFavoriteChannel(newChannelInput)
-                            newChannelInput = ""
-                        }
-                    },
-                    onPlay = { controller.playFavoriteChannel(it) },
-                    onRemove = { controller.removeFavoriteChannel(it) }
-                )
-            }
-
-            if (history.isNotEmpty()) {
-                item {
-                    SectionLabel("최근 재생 (차량 화면에도 동기화)")
-                }
-                items(history.take(5), key = { "${it.videoId}_${it.playedAtMillis}" }) { item ->
-                    HistoryRow(
-                        item = item,
-                        onClick = { controller.playHistoryItem(item) }
-                    )
-                }
-            }
-
-            item { Spacer(modifier = Modifier.height(24.dp)) }
+                },
+                onPlayChannel = { controller.playFavoriteChannel(it) },
+                onRemoveChannel = { controller.removeFavoriteChannel(it) },
+                onPlayHistory = { controller.playHistoryItem(it) }
+            )
         }
     }
 
@@ -394,6 +340,762 @@ fun AutoYtRadioScreen(controller: RadioController) {
 
     if (showCarGuideDialog) {
         CarSetupGuideDialog(onDismiss = { showCarGuideDialog = false })
+    }
+}
+
+@Composable
+private fun DrivingCockpitScreen(
+    modifier: Modifier,
+    uiState: RadioUiState,
+    presets: List<QuickPreset>,
+    candidatesCount: Int,
+    currentCandidateIndex: Int,
+    hasHistory: Boolean,
+    onVoiceTap: () -> Unit,
+    onPresetTap: (QuickPreset) -> Unit,
+    onNextCandidate: () -> Unit,
+    onReplay: () -> Unit,
+    onExitDrivingMode: () -> Unit
+) {
+    val isListening = uiState is RadioUiState.Listening
+    val isSearching = uiState is RadioUiState.Searching
+    val accentColor by animateColorAsState(
+        targetValue = when (uiState) {
+            is RadioUiState.Listening -> CockpitColors.Rose
+            is RadioUiState.Playing -> CockpitColors.Emerald
+            else -> CockpitColors.Amber
+        },
+        label = "drivingAccent"
+    )
+    val pulseTransition = rememberInfiniteTransition(label = "drivingPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (isListening) 1.07f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "drivingScale"
+    )
+
+    Column(
+        modifier = modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(CockpitColors.Emerald)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "주행 모드 · 화면 켜짐 유지",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CockpitColors.TextPrimary
+                )
+            }
+            Surface(
+                onClick = onExitDrivingMode,
+                shape = RoundedCornerShape(12.dp),
+                color = CockpitColors.SurfaceElevated,
+                border = BorderStroke(1.dp, CockpitColors.Border)
+            ) {
+                Text(
+                    text = "기본 화면",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CockpitColors.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                )
+            }
+        }
+
+        Surface(
+            onClick = { if (!isSearching) onVoiceTap() },
+            shape = RoundedCornerShape(28.dp),
+            color = CockpitColors.Surface,
+            border = BorderStroke(2.dp, accentColor.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = 0.14f),
+                                CockpitColors.Surface
+                            )
+                        )
+                    )
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(124.dp)
+                            .scale(pulseScale)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.2f))
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(94.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        ) {
+                            if (isSearching) {
+                                CircularProgressIndicator(
+                                    color = CockpitColors.Canvas,
+                                    strokeWidth = 4.dp,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isListening) R.drawable.ic_car_stop else R.drawable.ic_car_mic
+                                    ),
+                                    contentDescription = "음성 검색",
+                                    tint = CockpitColors.Canvas,
+                                    modifier = Modifier.size(46.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    when (uiState) {
+                        RadioUiState.Idle -> {
+                            Text(
+                                text = "아무 곳이나 터치하고 말하세요",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CockpitColors.TextPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "\"안될과학 심해소설 영상 틀어줘\"",
+                                fontSize = 15.sp,
+                                color = CockpitColors.TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        is RadioUiState.Listening -> {
+                            Text(
+                                text = "듣고 있습니다...",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CockpitColors.Rose
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = uiState.partialText.ifBlank { "원하는 채널과 주제를 말씀하세요" },
+                                fontSize = 16.sp,
+                                color = CockpitColors.TextPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        is RadioUiState.Searching -> {
+                            Text(
+                                text = "최적 라디오 영상 찾는 중...",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CockpitColors.Amber
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "\"${uiState.spokenText}\"",
+                                fontSize = 15.sp,
+                                color = CockpitColors.TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        is RadioUiState.Playing -> {
+                            val badge = if (candidatesCount > 1) {
+                                "재생 중 · 후보 ${currentCandidateIndex + 1}/$candidatesCount"
+                            } else {
+                                "YouTube로 재생 전송됨"
+                            }
+                            Text(
+                                text = badge,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CockpitColors.Emerald
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = uiState.video.title,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CockpitColors.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val dur = uiState.video.durationLabel?.let { " · $it" }.orEmpty()
+                            Text(
+                                text = "${uiState.video.channelName}$dur",
+                                fontSize = 14.sp,
+                                color = CockpitColors.TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = CockpitColors.EmeraldSoft
+                            ) {
+                                Text(
+                                    text = "터치해서 새로 말하기",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CockpitColors.Emerald,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        is RadioUiState.Error -> {
+                            Text(
+                                text = uiState.message,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CockpitColors.Rose,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "다시 터치해서 말씀해 주세요",
+                                fontSize = 14.sp,
+                                color = CockpitColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (candidatesCount > 1 || uiState is RadioUiState.Playing || hasHistory) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (candidatesCount > 1) {
+                    Button(
+                        onClick = onNextCandidate,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CockpitColors.Emerald,
+                            contentColor = CockpitColors.Canvas
+                        ),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(60.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_car_next),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "다음 후보 영상",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onReplay,
+                    border = BorderStroke(1.5.dp, CockpitColors.Border),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(60.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = CockpitColors.Amber,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "다시 재생",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CockpitColors.TextPrimary
+                    )
+                }
+            }
+        }
+
+        val topFour = presets.take(4)
+        if (topFour.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                topFour.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { preset ->
+                            Surface(
+                                onClick = { onPresetTap(preset) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = CockpitColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, CockpitColors.Border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(74.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(CockpitColors.AmberGlow)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = CockpitColors.Amber,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CockpitColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandardCockpitScreen(
+    modifier: Modifier,
+    uiState: RadioUiState,
+    searchMode: SearchMode,
+    hasMicPermission: Boolean,
+    hasOverlayPermission: Boolean,
+    testQuery: String,
+    newPresetInput: String,
+    newChannelInput: String,
+    quickPresets: List<QuickPreset>,
+    favorites: List<String>,
+    candidates: List<VideoCandidate>,
+    currentCandidateIndex: Int,
+    history: List<PlayHistoryItem>,
+    onEnterDrivingMode: () -> Unit,
+    onOpenCarGuide: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRequestMic: () -> Unit,
+    onRequestOverlay: () -> Unit,
+    onVoiceTap: () -> Unit,
+    onNextCandidate: () -> Unit,
+    onReplay: () -> Unit,
+    onFallbackSearch: (String) -> Unit,
+    onTestQueryChange: (String) -> Unit,
+    onRunSearch: () -> Unit,
+    onNewPresetInputChange: (String) -> Unit,
+    onAddPreset: () -> Unit,
+    onPlayPreset: (QuickPreset) -> Unit,
+    onRemovePreset: (QuickPreset) -> Unit,
+    onPlayCandidate: (VideoCandidate) -> Unit,
+    onNewChannelInputChange: (String) -> Unit,
+    onAddChannel: () -> Unit,
+    onPlayChannel: (String) -> Unit,
+    onRemoveChannel: (String) -> Unit,
+    onPlayHistory: (PlayHistoryItem) -> Unit
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "내 라디오",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CockpitColors.TextPrimary,
+                        letterSpacing = (-0.5).sp,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    ModeBadge(mode = searchMode)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onEnterDrivingMode,
+                        shape = RoundedCornerShape(12.dp),
+                        color = CockpitColors.Amber
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_car_directions),
+                                contentDescription = "주행 모드",
+                                tint = CockpitColors.Canvas,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "주행 모드",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CockpitColors.Canvas,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenCarGuide,
+                        shape = RoundedCornerShape(12.dp),
+                        color = CockpitColors.Surface,
+                        border = BorderStroke(1.dp, CockpitColors.Border)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "CR-V",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CockpitColors.Amber,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenSettings,
+                        shape = RoundedCornerShape(12.dp),
+                        color = CockpitColors.Surface,
+                        border = BorderStroke(1.dp, CockpitColors.Border)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "설정",
+                                tint = CockpitColors.TextPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            ReadinessCard(
+                hasMic = hasMicPermission,
+                hasOverlay = hasOverlayPermission,
+                onRequestMic = onRequestMic,
+                onRequestOverlay = onRequestOverlay
+            )
+        }
+
+        item {
+            VoiceHeroCard(
+                uiState = uiState,
+                candidatesCount = candidates.size,
+                currentCandidateIndex = currentCandidateIndex,
+                onToggleVoice = onVoiceTap,
+                onNextCandidate = onNextCandidate,
+                onReplay = onReplay,
+                onFallbackSearch = onFallbackSearch
+            )
+        }
+
+        item {
+            DrivingTipsStrip(onOpenCarGuide = onOpenCarGuide)
+        }
+
+        item {
+            QuickPresetsCard(
+                presets = quickPresets,
+                newPresetInput = newPresetInput,
+                onInputChange = onNewPresetInputChange,
+                onAdd = onAddPreset,
+                onPlay = onPlayPreset,
+                onRemove = onRemovePreset
+            )
+        }
+
+        if (candidates.size > 1) {
+            item {
+                SectionLabel("방금 검색된 다른 후보 (터치 시 바로 전환)")
+            }
+            items(candidates.drop(1).take(4), key = { it.videoId }) { candidate ->
+                CandidateRow(
+                    candidate = candidate,
+                    onClick = { onPlayCandidate(candidate) }
+                )
+            }
+        }
+
+        item {
+            TextTesterCard(
+                query = testQuery,
+                onQueryChange = onTestQueryChange,
+                onRunSearch = onRunSearch
+            )
+        }
+
+        item {
+            FavoritesCard(
+                favorites = favorites,
+                newChannelInput = newChannelInput,
+                onInputChange = onNewChannelInputChange,
+                onAdd = onAddChannel,
+                onPlay = onPlayChannel,
+                onRemove = onRemoveChannel
+            )
+        }
+
+        if (history.isNotEmpty()) {
+            item {
+                SectionLabel("최근 재생 (차량 화면에도 동기화)")
+            }
+            items(history.take(5), key = { "${it.videoId}_${it.playedAtMillis}" }) { item ->
+                HistoryRow(
+                    item = item,
+                    onClick = { onPlayHistory(item) }
+                )
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun DrivingTipsStrip(onOpenCarGuide: () -> Unit) {
+    Surface(
+        onClick = onOpenCarGuide,
+        shape = RoundedCornerShape(14.dp),
+        color = CockpitColors.Surface,
+        border = BorderStroke(1.dp, CockpitColors.BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "CR-V 운전 중 3초 사용법",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CockpitColors.Amber
+                )
+                Text(
+                    text = "핸들 말하기 1초 길게 → \"내 라디오에서 ~ 틀어줘\"  ·  다음곡(▶▶) 2번 따닥",
+                    fontSize = 11.sp,
+                    color = CockpitColors.TextSecondary,
+                    maxLines = 2,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickPresetsCard(
+    presets: List<QuickPreset>,
+    newPresetInput: String,
+    onInputChange: (String) -> Unit,
+    onAdd: () -> Unit,
+    onPlay: (QuickPreset) -> Unit,
+    onRemove: (QuickPreset) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CockpitColors.Surface,
+        border = BorderStroke(1.dp, CockpitColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "⚡ 원터치 주행 프리셋",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CockpitColors.TextPrimary
+                    )
+                    Text(
+                        text = "주행 모드와 CR-V 화면 상단에 바로 뜹니다",
+                        fontSize = 11.sp,
+                        color = CockpitColors.TextMuted
+                    )
+                }
+                Text(
+                    text = "${presets.size}개",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CockpitColors.Amber
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { preset ->
+                            Surface(
+                                onClick = { onPlay(preset) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = CockpitColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, CockpitColors.BorderSubtle),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "재생",
+                                        tint = CockpitColors.Amber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CockpitColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onRemove(preset) },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "삭제",
+                                            tint = CockpitColors.TextMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = newPresetInput,
+                    onValueChange = onInputChange,
+                    placeholder = {
+                        Text(
+                            "프리셋 추가 (예: 안될과학 우주 영상)",
+                            fontSize = 12.sp,
+                            color = CockpitColors.TextMuted
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onAdd() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CockpitColors.Amber,
+                        unfocusedBorderColor = CockpitColors.Border,
+                        focusedTextColor = CockpitColors.TextPrimary,
+                        unfocusedTextColor = CockpitColors.TextPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = onAdd,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CockpitColors.AmberGlow,
+                        contentColor = CockpitColors.Amber
+                    ),
+                    border = BorderStroke(1.dp, CockpitColors.Amber.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "프리셋 추가", modifier = Modifier.size(20.dp))
+                }
+            }
+        }
     }
 }
 
@@ -413,7 +1115,7 @@ private fun ModeBadge(mode: SearchMode) {
             color = fg,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         )
     }
 }
@@ -426,64 +1128,73 @@ private fun ReadinessCard(
     onRequestOverlay: () -> Unit
 ) {
     val allReady = hasMic && hasOverlay
+    if (allReady) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = CockpitColors.EmeraldDark.copy(alpha = 0.7f),
+            border = BorderStroke(1.dp, CockpitColors.Emerald.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = CockpitColors.Emerald,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "S24 Ultra · CR-V 주행 준비 완료 (마이크 + 백그라운드 실행)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CockpitColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        return
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = CockpitColors.Surface,
-        border = BorderStroke(
-            1.dp,
-            if (allReady) CockpitColors.Emerald.copy(alpha = 0.4f) else CockpitColors.Border
-        ),
+        border = BorderStroke(1.dp, CockpitColors.Amber.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (allReady) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = CockpitColors.Emerald,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_car_warning),
-                        contentDescription = null,
-                        tint = CockpitColors.Amber,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_car_warning),
+                    contentDescription = null,
+                    tint = CockpitColors.Amber,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (allReady) "S24 Ultra · CR-V 주행 준비 완료" else "주행 전 1회 권한 설정 (필수)",
+                    text = "주행 전 1회 권한 설정 (필수)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = CockpitColors.TextPrimary
                 )
             }
-
-            if (!allReady) {
-                PermissionActionRow(
-                    title = "1. 마이크 권한",
-                    subtitle = "차량 화면에서 음성 명령을 듣기 위해 필요",
-                    granted = hasMic,
-                    buttonText = "허용",
-                    onClick = onRequestMic
-                )
-                PermissionActionRow(
-                    title = "2. 다른 앱 위에 표시",
-                    subtitle = "화면 꺼진 상태에서도 YouTube 자동 실행",
-                    granted = hasOverlay,
-                    buttonText = "설정 열기",
-                    onClick = onRequestOverlay
-                )
-            } else {
-                Text(
-                    text = "핸들 말하기 길게(1초) → \"내 라디오에서 안될과학 심해소설 틀어줘\"로 바로 재생하세요!",
-                    fontSize = 12.sp,
-                    color = CockpitColors.TextSecondary,
-                    lineHeight = 18.sp
-                )
-            }
+            PermissionActionRow(
+                title = "1. 마이크 권한",
+                subtitle = "차량 화면에서 음성 명령을 듣기 위해 필요",
+                granted = hasMic,
+                buttonText = "허용",
+                onClick = onRequestMic
+            )
+            PermissionActionRow(
+                title = "2. 다른 앱 위에 표시",
+                subtitle = "화면 꺼진 상태에서도 YouTube 자동 실행",
+                granted = hasOverlay,
+                buttonText = "설정 열기",
+                onClick = onRequestOverlay
+            )
         }
     }
 }
@@ -532,7 +1243,11 @@ private fun PermissionActionRow(
 @Composable
 private fun VoiceHeroCard(
     uiState: RadioUiState,
+    candidatesCount: Int,
+    currentCandidateIndex: Int,
     onToggleVoice: () -> Unit,
+    onNextCandidate: () -> Unit,
+    onReplay: () -> Unit,
     onFallbackSearch: (String) -> Unit
 ) {
     val isListening = uiState is RadioUiState.Listening
@@ -549,38 +1264,50 @@ private fun VoiceHeroCard(
         label = "scale"
     )
     val buttonColor by animateColorAsState(
-        targetValue = if (isListening) CockpitColors.Rose else CockpitColors.Amber,
+        targetValue = when (uiState) {
+            is RadioUiState.Listening -> CockpitColors.Rose
+            is RadioUiState.Playing -> CockpitColors.Emerald
+            else -> CockpitColors.Amber
+        },
         label = "btnColor"
     )
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = CockpitColors.Surface,
         border = BorderStroke(
-            1.dp,
-            if (isListening) CockpitColors.Rose.copy(alpha = 0.6f) else CockpitColors.Border
+            1.2.dp,
+            if (isListening) CockpitColors.Rose.copy(alpha = 0.65f) else CockpitColors.Border
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            buttonColor.copy(alpha = 0.08f),
+                            CockpitColors.Surface
+                        )
+                    )
+                )
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(96.dp)
                     .scale(pulseScale)
                     .clip(CircleShape)
-                    .background(buttonColor.copy(alpha = 0.16f))
+                    .background(buttonColor.copy(alpha = 0.17f))
                     .clickable(enabled = !isSearching, onClick = onToggleVoice)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(74.dp)
                         .clip(CircleShape)
                         .background(buttonColor)
                 ) {
@@ -601,35 +1328,37 @@ private fun VoiceHeroCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             when (uiState) {
                 RadioUiState.Idle -> {
                     Text(
                         text = "터치하고 말하세요",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         color = CockpitColors.TextPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "\"안될과학에서 심해소설 관련 영상 틀어줘\"",
                         fontSize = 13.sp,
-                        color = CockpitColors.TextSecondary
+                        color = CockpitColors.TextSecondary,
+                        textAlign = TextAlign.Center
                     )
                 }
                 is RadioUiState.Listening -> {
                     Text(
                         text = "듣고 있습니다...",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         color = CockpitColors.Rose
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = uiState.partialText.ifBlank { "원하는 채널과 주제를 자연스럽게 말씀해 주세요" },
                         fontSize = 14.sp,
-                        color = CockpitColors.TextPrimary
+                        color = CockpitColors.TextPrimary,
+                        textAlign = TextAlign.Center
                     )
                 }
                 is RadioUiState.Searching -> {
@@ -647,8 +1376,9 @@ private fun VoiceHeroCard(
                     )
                 }
                 is RadioUiState.Playing -> {
+                    val idxLabel = if (candidatesCount > 1) " · 후보 ${currentCandidateIndex + 1}/$candidatesCount" else ""
                     Text(
-                        text = "YouTube로 재생 전송됨",
+                        text = "YouTube로 재생 전송됨$idxLabel",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = CockpitColors.Emerald
@@ -657,10 +1387,11 @@ private fun VoiceHeroCard(
                     Text(
                         text = uiState.video.title,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = CockpitColors.TextPrimary,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     val dur = uiState.video.durationLabel?.let { " · $it" }.orEmpty()
@@ -669,13 +1400,54 @@ private fun VoiceHeroCard(
                         fontSize = 12.sp,
                         color = CockpitColors.TextSecondary
                     )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (candidatesCount > 1) {
+                            Button(
+                                onClick = onNextCandidate,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CockpitColors.Emerald,
+                                    contentColor = CockpitColors.Canvas
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.2f)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_car_next),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("다음 후보", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onReplay,
+                            border = BorderStroke(1.dp, CockpitColors.Border),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = CockpitColors.Amber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("다시 재생", fontSize = 13.sp, color = CockpitColors.TextPrimary)
+                        }
+                    }
                 }
                 is RadioUiState.Error -> {
                     Text(
                         text = uiState.message,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
-                        color = CockpitColors.Rose
+                        color = CockpitColors.Rose,
+                        textAlign = TextAlign.Center
                     )
                     if (!uiState.lastQuery.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(10.dp))
@@ -697,15 +1469,8 @@ private fun VoiceHeroCard(
 private fun TextTesterCard(
     query: String,
     onQueryChange: (String) -> Unit,
-    onRunSearch: () -> Unit,
-    onQuickSample: (String) -> Unit
+    onRunSearch: () -> Unit
 ) {
-    val samples = listOf(
-        "안될과학 심해소설 관련 영상 틀어줘",
-        "슈카월드 최신 영상 틀어줘",
-        "침착맨 삼국지 틀어줘"
-    )
-
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = CockpitColors.Surface,
@@ -714,7 +1479,7 @@ private fun TextTesterCard(
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "빠른 테스트 (차에 타기 전에 바로 확인)",
+                text = "직접 검색 테스트",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = CockpitColors.TextPrimary
@@ -751,23 +1516,6 @@ private fun TextTesterCard(
                     Icon(Icons.Rounded.Search, contentDescription = "검색", modifier = Modifier.size(20.dp))
                 }
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(samples) { sample ->
-                    Surface(
-                        onClick = { onQuickSample(sample) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = CockpitColors.SurfaceElevated,
-                        border = BorderStroke(1.dp, CockpitColors.Border)
-                    ) {
-                        Text(
-                            text = sample,
-                            fontSize = 12.sp,
-                            color = CockpitColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -794,7 +1542,7 @@ private fun FavoritesCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "⭐ 즐겨찾기 채널 (CR-V 화면 원터치)",
+                    text = "⭐ 즐겨찾기 채널 (최신 영상)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = CockpitColors.TextPrimary
