@@ -42,18 +42,23 @@ jobs:
       - name: Build Signed Release APK
         run: |
           gradle --console=plain assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk auto-yt-radio-v1.0.1.apk
-          ls -lh auto-yt-radio-v1.0.1.apk
+          cp app/build/outputs/apk/release/app-release.apk auto-yt-radio-v1.1.0.apk
+          ls -lh auto-yt-radio-v1.1.0.apk
 
-      - name: Publish GitHub Release v1.0.1 with APK
+      - name: Publish GitHub Release v1.1.0 with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Auto YT Radio v1.0.1 (S24 Ultra Android 15 음성 버튼 크래시 수정)
+          tag_name: v1.1.0
+          name: 내 라디오 v1.1.0 (CR-V 핸들 음성 버튼 · 미디어 버튼 연동)
           body: |
-            ## Auto YT Radio v1.0.1
+            ## 내 라디오 (Auto YT Radio) v1.1.0
 
-            ### 수정 사항
-            - **S24 Ultra (Android 14/15) 마이크 버튼 튕김(크래시) 완전 수정:** Android 15 ForegroundService 제한으로 인한 크래시 원인을 제거하고, 폰 화면에서는 Android 공식 음성 입력 팝업(`ACTION_RECOGNIZE_SPEECH`)으로 안정적으로 동작하도록 교체했습니다.
+            ### 새로 추가된 핸즈프리 기능
+            - **CR-V 핸들 말하기 버튼 연동 (`MediaBrowserService` + `onPlayFromSearch`):**
+              - 핸들 말하기 버튼 길게(1초) → **"내 라디오에서 안될과학 심해소설 틀어줘"**라고 말하면 손 안 대고 바로 재생!
+            - **핸들 다음곡(▶▶) 버튼 연동:**
+              - 1번 누르기: 방금 검색된 다음 후보 영상(#2, #3...)으로 즉시 전환
+              - 2번 빠르게 따닥: 바로 음성 검색 시작!
+            - **앱 이름 단순화:** 어시스턴트 인식률을 높이기 위해 앱 이름을 **`내 라디오`**로 변경했습니다.
           files: |
-            auto-yt-radio-v1.0.1.apk
+            auto-yt-radio-v1.1.0.apk

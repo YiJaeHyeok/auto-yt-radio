@@ -19,9 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/**
- * Single source of truth shared between the Phone Compose UI and Android Auto CarAppService.
- */
 class RadioController(
     private val appContext: Context,
     val settings: SettingsStore = SettingsStore(appContext),
@@ -43,6 +40,7 @@ class RadioController(
 
     private val _lastCandidates = MutableStateFlow<List<VideoCandidate>>(emptyList())
     val lastCandidates: StateFlow<List<VideoCandidate>> = _lastCandidates.asStateFlow()
+    private var currentCandidateIndex: Int = 0
 
     private val _searchMode = MutableStateFlow(settings.currentSearchMode())
     val searchMode: StateFlow<SearchMode> = _searchMode.asStateFlow()
@@ -93,6 +91,8 @@ class RadioController(
 
             result.onSuccess { outcome ->
                 _lastCandidates.value = outcome.candidates
+                currentCandidateIndex = outcome.candidates.indexOfFirst { it.videoId == outcome.selected.videoId }
+                    .coerceAtLeast(0)
                 _searchMode.value = outcome.modeUsed
                 if (autoLaunch) {
                     playVideoCandidate(outcome.selected, trimmed, outcome.modeUsed)
@@ -110,6 +110,15 @@ class RadioController(
 
     fun playFavoriteChannel(channelName: String) {
         searchAndPlay("$channelName 최신 영상 틀어줘", autoLaunch = true)
+    }
+
+    fun playNextCandidate(): Boolean {
+        val list = _lastCandidates.value
+        if (list.size <= 1) return false
+        currentCandidateIndex = (currentCandidateIndex + 1) % list.size
+        val next = list[currentCandidateIndex]
+        playVideoCandidate(next, next.title, _searchMode.value)
+        return true
     }
 
     fun playHistoryItem(item: PlayHistoryItem) {
