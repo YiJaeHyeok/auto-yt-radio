@@ -26,37 +26,57 @@ jobs:
         with:
           gradle-version: 8.10.2
 
+      - name: Read App Version
+        id: version
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          echo "name=$VER" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v$VER"
+
       - name: Run Unit Tests & Android Lint
         run: gradle --console=plain testDebugUnitTest lintDebug
 
-      - name: Generate Release Signing Keystore
+      - name: Prepare Release Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v \
-            -keystore local-release.keystore \
-            -storepass autoytradio2026 \
-            -alias autoytradio \
-            -keypass autoytradio2026 \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=AutoYtRadio, OU=Personal, O=AutoYtRadio, L=KL, C=MY"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Using persistent GitHub Actions Secret keystore (in-place updates enabled)."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > local-release.keystore
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set. Falling back to ephemeral keystore."
+            keytool -genkeypair -v \
+              -keystore local-release.keystore \
+              -storepass autoytradio2026 \
+              -alias autoytradio \
+              -keypass autoytradio2026 \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=AutoYtRadio, OU=Personal, O=AutoYtRadio, L=KL, C=MY"
+          fi
 
       - name: Build Signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/local-release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'autoytradio2026' }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'autoytradio' }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || 'autoytradio2026' }}
         run: |
+          VER="${{ steps.version.outputs.name }}"
           gradle --console=plain assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk auto-yt-radio-v1.2.0.apk
-          ls -lh auto-yt-radio-v1.2.0.apk
+          cp app/build/outputs/apk/release/app-release.apk "auto-yt-radio-v${VER}.apk"
+          ls -lh "auto-yt-radio-v${VER}.apk"
 
-      - name: Publish GitHub Release v1.2.0 with APK
+      - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: 내 라디오 v1.2.0 (주행 모드 · 원터치 프리셋 · CR-V 다음 후보 전환)
+          tag_name: v${{ steps.version.outputs.name }}
+          name: 내 라디오 v${{ steps.version.outputs.name }}
           body: |
-            ## 내 라디오 (Auto YT Radio) v1.2.0
+            ## 내 라디오 (Auto YT Radio) v${{ steps.version.outputs.name }}
 
-            ### 운전 편의성 & 디자인 개선 (1차 검증 완료)
-            - **전용 주행 모드 (Driving Mode):** 상단 **주행 모드** 버튼 1번으로 화면 꺼짐 방지(`FLAG_KEEP_SCREEN_ON`) + 화면 절반 크기의 대형 음성 터치 존 + 2×2 대형 원터치 프리셋 버튼 전환!
-            - **원터치 주행 프리셋 (`⚡`):** 자주 듣는 주제(예: `안될과학 · 심해`, `슈카월드 최신`, `드라이브 재즈`)를 폰 주행 모드와 CR-V Android Auto 화면에 자동 동기화.
-            - **CR-V 상단 바 `다음 후보 ▶▶` 버튼 추가:** 검색된 1순위 영상이 마음에 들지 않으면 차량 화면 상단 버튼 1번으로 2·3순위 후보 영상 즉시 전환.
-            - **OLED 다크 콕핏 UI 정리:** 권한 완료 시 1줄 슬림 배너로 축소, 운전 중 3초 사용법 배너 및 재생 중 인라인 `다음 후보 / 다시 재생` 컨트롤 추가.
+            - **전용 주행 모드 (Driving Mode):** 화면 꺼짐 방지 + 대형 음성 터치 존 + 2×2 원터치 프리셋
+            - **원터치 주행 프리셋 (`⚡`):** 폰 주행 모드 & CR-V Android Auto 화면 동기화
+            - **CR-V 상단 바 `다음 후보 ▶▶` 버튼:** 차량 화면에서 2·3순위 후보 영상 즉시 전환
+            - **고정 서명키 지원:** GitHub Secrets 고정 서명키로 빌드되어 기존 앱 삭제 없이 바로 업데이트 가능
           files: |
-            auto-yt-radio-v1.2.0.apk
+            auto-yt-radio-v${{ steps.version.outputs.name }}.apk
